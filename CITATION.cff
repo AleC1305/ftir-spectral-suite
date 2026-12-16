@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use this software in your research, please cite it as below."
+title: "Spectral Core & SpectraEvo Pro: Integrated FTIR Spectroscopy Analysis Suite"
+version: 1.0.0
+date-released: 2026-12-16
+license: MIT
+authors:
+  - family-names: "Cyckowski"
+    given-names: "Aleksander"
+    orcid: "https://orcid.org/0009-0003-3473-3181"
+keywords:
+  - FTIR spectroscopy
+  - chemometrics
+  - MCR-ALS
+  - evolving factor analysis
+  - 2D-COS
+  - baseline correction
+  - solvent subtraction

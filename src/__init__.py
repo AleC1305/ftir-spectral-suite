@@ -1,0 +1,1 @@
+# FTIR Spectral Suite package
