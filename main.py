@@ -20,6 +20,7 @@ from src.preprocessing_gui import (
     SpectrumComparerApp,
 )
 from src.evolutionary_gui import SpectraEvoPro
+from src.pub_studio_gui import SpectraPubStudio
 
 
 class MainLauncher:
@@ -68,8 +69,8 @@ class MainLauncher:
         self.add_dashboard_button(container, "🔎 Band Ident (IDENT)", "IR band assignment", self.launch_ident, 3, 1)
         self.add_dashboard_button(container, "⚖️ Comparer (COMP)", "Molar vs. raw comparison", self.launch_comp, 3, 2)
 
-        # SECTION 3: MULTIVARIATE / EVOLUTIONARY & TOOLS
-        ttk.Label(container, text="📈 EVOLUTIONARY CHEMOMETRICS & TOOLS", style="Group.TLabel").grid(
+        # SECTION 3: MULTIVARIATE / EVOLUTIONARY & PUBLICATION TOOLS
+        ttk.Label(container, text="📈 EVOLUTIONARY CHEMOMETRICS & PUBLICATION TOOLS", style="Group.TLabel").grid(
             row=4, column=0, columnspan=3, sticky="w", pady=(30, 15)
         )
         self.add_dashboard_button(
@@ -77,7 +78,14 @@ class MainLauncher:
             "🚀 SpectraEvo Pro",
             "PCA, K-Means, WFA, EFA, MCR-ALS & 2D-COS",
             self.launch_evo,
-            5, 0, colspan=2
+            5, 0
+        )
+        self.add_dashboard_button(
+            container,
+            "📰 SpectraPub Studio",
+            "Publication figures (ACS, RSC, Elsevier, Nature)",
+            self.launch_pub_studio,
+            5, 1
         )
         self.add_dashboard_button(container, "🖼️ Viewer (VIEW)", "Quick multi-file preview", self.launch_view, 5, 2)
 
@@ -129,6 +137,9 @@ class MainLauncher:
 
     def launch_evo(self):
         self.open_module(SpectraEvoPro)
+
+    def launch_pub_studio(self):
+        self.open_module(SpectraPubStudio)
 
 
 if __name__ == "__main__":
