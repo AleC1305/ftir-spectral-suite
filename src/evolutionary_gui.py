@@ -15,7 +15,7 @@ from matplotlib.widgets import SpanSelector
 from sklearn.decomposition import PCA
 from sklearn.cluster import KMeans
 from scipy.signal import savgol_filter
-from scipy.optimize import nnls
+from scipy.optimize import nnls, linear_sum_assignment
 from scipy.spatial import ConvexHull
 
 from src.utils import baseline_als
@@ -28,12 +28,43 @@ except ImportError:
     BRUKER_SUPPORT = False
 
 
+class _ToolTip:
+    """Simple hover tooltip for Tkinter/ttk widgets."""
+    def __init__(self, widget, text):
+        self.widget = widget
+        self.text = text
+        self.tip_window = None
+        widget.bind("<Enter>", self._show)
+        widget.bind("<Leave>", self._hide)
+
+    def _show(self, _event=None):
+        if self.tip_window or not self.text:
+            return
+        x = self.widget.winfo_rootx() + 20
+        y = self.widget.winfo_rooty() + self.widget.winfo_height() + 4
+        self.tip_window = tw = tk.Toplevel(self.widget)
+        tw.wm_overrideredirect(True)
+        tw.wm_geometry(f"+{x}+{y}")
+        label = tk.Label(
+            tw, text=self.text, justify=tk.LEFT,
+            background="#ffffe0", foreground="#1f2937",
+            relief=tk.SOLID, borderwidth=1, padx=6, pady=4,
+            font=("Segoe UI", 8)
+        )
+        label.pack()
+
+    def _hide(self, _event=None):
+        if self.tip_window:
+            self.tip_window.destroy()
+            self.tip_window = None
+
+
 class SpectraEvoPro:
     def __init__(self, root, on_close_callback=None):
         self.root = root
         self.on_close_callback = on_close_callback
         self.root.title("SpectraEvo Pro | Advanced FTIR Evolutionary Analyzer")
-        self.root.geometry("1250x750")
+        self.root.geometry("1250x780")
         self.root.configure(bg="#ecf0f1")
         self.root.protocol("WM_DELETE_WINDOW", self.close_window)
 
@@ -61,8 +92,10 @@ class SpectraEvoPro:
         self.als_lam = tk.DoubleVar(value=1e6)
 
         # --- MCR-ALS and K-Means options ---
-        self.mcr_unimodality = tk.BooleanVar(value=True)
-        self.mcr_conv_thresh = tk.DoubleVar(value=0.1)
+        self.mcr_init_method = tk.StringVar(value="SIMPLISMA")
+        self.mcr_unimodality = tk.BooleanVar(value=False)  # Default OFF
+        self.mcr_conv_thresh = tk.DoubleVar(value=1e-6)    # Relative MSE tolerance
+        self.mcr_max_iter = tk.IntVar(value=500)
         self.mcr_bootstrap_n = tk.IntVar(value=50)
         self.kmeans_k = tk.IntVar(value=3)
 
@@ -217,42 +250,67 @@ class SpectraEvoPro:
         self.can_r.get_tk_widget().pack(side=tk.RIGHT, expand=True, fill=tk.BOTH, padx=10, pady=10)
 
     def _build_evol_tab(self):
-        ctrl = ttk.Frame(self.tab_evol, padding=20)
+        ctrl = ttk.Frame(self.tab_evol, padding=15)
         ctrl.pack(side=tk.LEFT, fill=tk.Y)
 
-        pca_frame = ttk.Labelframe(ctrl, text="PCA & Clustering", padding=10)
-        pca_frame.pack(fill=tk.X, pady=5)
+        pca_frame = ttk.Labelframe(ctrl, text="PCA & Clustering", padding=8)
+        pca_frame.pack(fill=tk.X, pady=4)
         ttk.Button(
             pca_frame, text="PCA (Scores/Loadings)",
             command=lambda: self.run_with_progress(self.run_pca, "Computing PCA")
-        ).pack(fill=tk.X, pady=5)
-        ttk.Label(pca_frame, text="Number of clusters (K-Means):").pack(pady=(5, 0))
+        ).pack(fill=tk.X, pady=3)
+        ttk.Label(pca_frame, text="Number of clusters (K-Means):").pack(pady=(4, 0))
         ttk.Entry(pca_frame, textvariable=self.kmeans_k, width=10).pack()
-        ttk.Button(pca_frame, text="Run K-Means on PCA", command=self.run_kmeans_on_pca).pack(fill=tk.X, pady=5)
+        ttk.Button(pca_frame, text="Run K-Means on PCA", command=self.run_kmeans_on_pca).pack(fill=tk.X, pady=3)
 
-        mcr_frame = ttk.Labelframe(ctrl, text="MCR-ALS", padding=10)
-        mcr_frame.pack(fill=tk.X, pady=5)
+        mcr_frame = ttk.Labelframe(ctrl, text="MCR-ALS (NNLS)", padding=8)
+        mcr_frame.pack(fill=tk.X, pady=4)
         ttk.Label(mcr_frame, text="Number of components (K):").pack()
-        ttk.Entry(mcr_frame, textvariable=self.n_comp, width=10).pack(pady=5)
-        ttk.Checkbutton(mcr_frame, text="Unimodality constraint", variable=self.mcr_unimodality).pack(anchor="w")
-        ttk.Label(mcr_frame, text="Convergence threshold (%):").pack(pady=(5, 0))
-        ttk.Entry(mcr_frame, textvariable=self.mcr_conv_thresh, width=10).pack()
+        ttk.Entry(mcr_frame, textvariable=self.n_comp, width=10).pack(pady=2)
+
+        ttk.Label(mcr_frame, text="Initialization:").pack(pady=(4, 0))
+        ttk.Combobox(
+            mcr_frame, textvariable=self.mcr_init_method,
+            values=["SIMPLISMA", "PCA (abs)"], state="readonly", width=14
+        ).pack(pady=2)
+
+        chk_uni = ttk.Checkbutton(
+            mcr_frame, text="Unimodality constraint (PAVA)", variable=self.mcr_unimodality
+        )
+        chk_uni.pack(anchor="w", pady=(4, 0))
+        _ToolTip(
+            chk_uni,
+            "Enforces single-peak concentration profiles via PAVA.\n"
+            "Disabled by default: may worsen fit (LOF/R²) during\n"
+            "abrupt phase transitions or step-like kinetic changes."
+        )
+        ttk.Label(
+            mcr_frame, text="Note: off by default (sharp phase transitions)",
+            font=('Segoe UI', 7), foreground="#5d6d7e"
+        ).pack(anchor="w")
+
+        ttk.Label(mcr_frame, text="Rel. MSE tol / Max iter:").pack(pady=(4, 0))
+        tol_row = ttk.Frame(mcr_frame)
+        tol_row.pack(pady=2)
+        ttk.Entry(tol_row, textvariable=self.mcr_conv_thresh, width=8).pack(side=tk.LEFT, padx=2)
+        ttk.Entry(tol_row, textvariable=self.mcr_max_iter, width=6).pack(side=tk.LEFT, padx=2)
+
         ttk.Button(
             mcr_frame, text="Run MCR-ALS", style="Action.TButton",
             command=lambda: self.run_with_progress(self.run_mcr, "Computing MCR-ALS")
-        ).pack(fill=tk.X, pady=10)
+        ).pack(fill=tk.X, pady=6)
 
-        val_frame = ttk.Labelframe(ctrl, text="MCR Validation", padding=10)
-        val_frame.pack(fill=tk.X, pady=5)
+        val_frame = ttk.Labelframe(ctrl, text="MCR Validation", padding=8)
+        val_frame.pack(fill=tk.X, pady=4)
         ttk.Label(val_frame, text="Bootstrap replicates:").pack()
         ttk.Entry(val_frame, textvariable=self.mcr_bootstrap_n, width=10).pack()
         ttk.Button(
             val_frame, text="MCR with Bootstrap Validation",
             command=lambda: self.run_with_progress(self.run_mcr_bootstrap, "Bootstrap Validation...")
-        ).pack(fill=tk.X, pady=5)
+        ).pack(fill=tk.X, pady=4)
 
-        ttk.Separator(ctrl, orient='horizontal').pack(fill='x', pady=10)
-        ttk.Button(ctrl, text="Export Last MCR Data", command=self.export_mcr_data).pack(fill=tk.X, pady=5)
+        ttk.Separator(ctrl, orient='horizontal').pack(fill='x', pady=6)
+        ttk.Button(ctrl, text="Export Last MCR Data", command=self.export_mcr_data).pack(fill=tk.X, pady=4)
 
         self.fig_e = Figure(figsize=(7, 5))
         self.can_e = FigureCanvasTkAgg(self.fig_e, master=self.tab_evol)
@@ -351,38 +409,153 @@ class SpectraEvoPro:
         return np.concatenate((left[:-1], right_rev[::-1]))
 
     def _calculate_lof(self, D, C, S):
-        return 100 * np.sqrt(np.sum((D - C @ S) ** 2) / np.sum(D ** 2))
+        denom = float(np.sum(D ** 2))
+        if denom < 1e-15:
+            return 0.0
+        return 100.0 * np.sqrt(float(np.sum((D - C @ S) ** 2)) / denom)
 
-    def _mcr_als_engine(self, D, n_comp, use_unimodality=True, conv_thresh=0.1, max_iter=100):
-        pca = PCA(n_components=n_comp)
-        C = np.abs(pca.fit_transform(D))
-        S = np.zeros((n_comp, D.shape[1]))
+    def _calculate_r2(self, D, C, S):
+        ss_res = float(np.sum((D - C @ S) ** 2))
+        ss_tot_unc = max(float(np.sum(D ** 2)), 1e-15)
+        r2_unc = 100.0 * (1.0 - ss_res / ss_tot_unc)
+        D_cen = D - np.mean(D, axis=0)
+        ss_tot_cen = max(float(np.sum(D_cen ** 2)), 1e-15)
+        r2_cen = 100.0 * (1.0 - ss_res / ss_tot_cen)
+        return r2_unc, r2_cen
 
-        lof_old = 100.0
+    def _simplisma_init(self, D, n_comp, noise_frac=0.05):
+        """
+        Deterministic SIMPLISMA initialization: selects n_comp purest spectra (rows)
+        from matrix D using noise offset alpha = 0.05 * max(mean_spec).
+        """
+        n_spec, n_pts = D.shape
+        D_pos = np.maximum(D, 0.0)
+        if np.count_nonzero(np.linalg.norm(D_pos, axis=1) > 1e-12) < n_comp:
+            D_pos = np.abs(D)
+
+        mean_spec = np.mean(D_pos, axis=0)
+        alpha = noise_frac * float(np.max(mean_spec)) + 1e-12
+
+        row_mean = np.mean(D_pos, axis=1)
+        row_std = np.std(D_pos, axis=1)
+        purity = row_std / (row_mean + alpha)
+
+        lengths = np.sqrt(row_std ** 2 + (row_mean + alpha) ** 2) + 1e-12
+        V = D_pos / lengths[:, None]
+
+        selected = []
+        basis = []
+        remaining = np.ones(n_spec, dtype=bool)
+
+        for step in range(n_comp):
+            if step == 0:
+                weights = np.ones(n_spec)
+            else:
+                Q = np.array(basis)
+                proj = Q @ V.T
+                v_norm2 = np.sum(V ** 2, axis=1)
+                weights = np.maximum(0.0, v_norm2 - np.sum(proj ** 2, axis=0))
+
+            scores = purity * weights
+            scores[~remaining] = -1.0
+            best_idx = int(np.argmax(scores))
+            selected.append(best_idx)
+            remaining[best_idx] = False
+
+            vec = V[best_idx].copy()
+            for q in basis:
+                vec = vec - np.dot(vec, q) * q
+            v_norm = np.linalg.norm(vec)
+            if v_norm > 1e-12:
+                basis.append(vec / v_norm)
+
+        S = D_pos[selected, :].copy()
+        s_norms = np.linalg.norm(S, axis=1, keepdims=True)
+        s_norms[s_norms < 1e-12] = 1.0
+        S = S / s_norms
+
+        C = np.zeros((n_spec, n_comp))
+        for k in range(n_spec):
+            C[k, :], _ = nnls(S.T, D[k, :])
+
+        return C, S
+
+    def _mcr_als_engine(self, D, n_comp, use_unimodality=False, tol=1e-6, max_iter=500, init_method="SIMPLISMA"):
+        n_spec, n_pts = D.shape
+        if n_comp < 1 or n_comp > min(n_spec, n_pts):
+            raise ValueError(f"Number of components K={n_comp} must be between 1 and {min(n_spec, n_pts)}.")
+
+        if init_method == "SIMPLISMA":
+            C, S = self._simplisma_init(D, n_comp, noise_frac=0.05)
+        else:
+            pca = PCA(n_components=n_comp)
+            C = np.abs(pca.fit_transform(D))
+            S = np.zeros((n_comp, n_pts))
+
+        d_sq_sum = max(float(np.sum(D ** 2)), 1e-15)
+        best_lof = np.inf
+        best_C, best_S = C.copy(), S.copy()
+        mse_old = None
+
         for _ in range(max_iter):
-            for j in range(D.shape[1]):
+            for j in range(n_pts):
                 S[:, j], _ = nnls(C, D[:, j])
 
-            for k in range(D.shape[0]):
+            # L2-normalize S rows and rescale C columns
+            s_norms = np.linalg.norm(S, axis=1, keepdims=True)
+            s_norms[s_norms < 1e-12] = 1.0
+            S = S / s_norms
+            C = C * s_norms.T
+
+            for k in range(n_spec):
                 C[k, :], _ = nnls(S.T, D[k, :])
 
             if use_unimodality:
                 for j in range(n_comp):
                     C[:, j] = self._unimodality_constraint(C[:, j])
 
-            lof_new = self._calculate_lof(D, C, S)
-            if (lof_old - lof_new) < conv_thresh:
-                break
-            lof_old = lof_new
+            resid = D - C @ S
+            ss_res = float(np.sum(resid ** 2))
+            mse_new = ss_res / resid.size
+            lof_new = 100.0 * np.sqrt(ss_res / d_sq_sum)
 
-        return C, S
+            if lof_new < best_lof:
+                best_lof = lof_new
+                best_C = C.copy()
+                best_S = S.copy()
+
+            if mse_old is not None:
+                if abs(mse_old - mse_new) / max(mse_old, 1e-15) < tol:
+                    break
+            mse_old = mse_new
+
+        # Final L2 normalization of S and sorting ascending by temporal Center of Mass (COM)
+        s_norms = np.linalg.norm(best_S, axis=1, keepdims=True)
+        s_norms[s_norms < 1e-12] = 1.0
+        best_S = best_S / s_norms
+        best_C = best_C * s_norms.T
+
+        idx_axis = np.arange(n_spec, dtype=float)
+        col_sums = np.maximum(best_C.sum(axis=0), 1e-12)
+        com = (idx_axis @ best_C) / col_sums
+        order = np.argsort(com)
+        best_C = best_C[:, order]
+        best_S = best_S[order, :]
+
+        return best_C, best_S, best_lof
 
     def run_mcr(self):
         n = self.n_comp.get()
         use_unimodality = self.mcr_unimodality.get()
-        conv_thresh = self.mcr_conv_thresh.get()
+        tol = self.mcr_conv_thresh.get()
+        max_iter = self.mcr_max_iter.get()
+        init_method = self.mcr_init_method.get()
 
-        C, S = self._mcr_als_engine(self.y_data, n, use_unimodality, conv_thresh)
+        C, S, lof = self._mcr_als_engine(
+            self.y_data, n, use_unimodality=use_unimodality,
+            tol=tol, max_iter=max_iter, init_method=init_method
+        )
+        r2_unc, r2_cen = self._calculate_r2(self.y_data, C, S)
         self.mcr_C, self.mcr_S = C, S
 
         self.fig_e.clear()
@@ -392,10 +565,12 @@ class SpectraEvoPro:
         for i in range(n):
             ax1.plot(C[:, i], label=f"Component {i + 1}", color=colors[i])
             ax2.plot(self.x_c, S[i, :], label=f"Component {i + 1}", color=colors[i])
-        ax1.set_title("Concentration Profiles (MCR)")
+        ax1.set_title(
+            f"Concentration Profiles (MCR-ALS | LOF={lof:.2f}%, R²_unc={r2_unc:.2f}%, R²_cen={r2_cen:.2f}%)"
+        )
         ax1.set_xlabel("Spectrum Index")
         ax1.legend()
-        ax2.set_title("Pure Component Spectra")
+        ax2.set_title("Pure Component Spectra (L2-normalized)")
         ax2.set_xlabel("Wavenumber (cm⁻¹)")
         ax2.invert_xaxis()
         ax2.legend()
@@ -404,23 +579,69 @@ class SpectraEvoPro:
 
     def run_mcr_bootstrap(self):
         n = self.n_comp.get()
-        n_replicates = self.mcr_bootstrap_n.get()
+        n_replicates = max(2, self.mcr_bootstrap_n.get())
         use_unimodality = self.mcr_unimodality.get()
+        tol = self.mcr_conv_thresh.get()
+        max_iter = self.mcr_max_iter.get()
+        init_method = self.mcr_init_method.get()
+
+        D = self.y_data
+        n_spectra = D.shape[0]
+
+        # Reference decomposition on full unshuffled dataset
+        C_ref, S_ref, lof_ref = self._mcr_als_engine(
+            D, n, use_unimodality=use_unimodality,
+            tol=tol, max_iter=max_iter, init_method=init_method
+        )
+        r2_unc, r2_cen = self._calculate_r2(D, C_ref, S_ref)
 
         collected_C, collected_S = [], []
-        n_spectra = self.y_data.shape[0]
 
         for _ in range(n_replicates):
             indices = np.random.choice(n_spectra, n_spectra, replace=True)
-            D_sample = self.y_data[indices, :]
-            C, S = self._mcr_als_engine(D_sample, n, use_unimodality, conv_thresh=0.5, max_iter=40)
-            collected_C.append(C)
-            collected_S.append(S)
+            if use_unimodality:
+                indices = np.sort(indices)
+            D_sample = D[indices, :]
+
+            _, S_boot, _ = self._mcr_als_engine(
+                D_sample, n, use_unimodality=use_unimodality,
+                tol=max(tol, 1e-5), max_iter=min(max_iter, 200), init_method=init_method
+            )
+
+            # Align S_boot components to S_ref using Hungarian assignment on max correlation
+            S_ref_c = S_ref - S_ref.mean(axis=1, keepdims=True)
+            S_boot_c = S_boot - S_boot.mean(axis=1, keepdims=True)
+            denom = (
+                np.linalg.norm(S_ref_c, axis=1, keepdims=True)
+                * np.linalg.norm(S_boot_c, axis=1, keepdims=True).T
+            )
+            if np.any(denom < 1e-12):
+                sim = S_ref @ S_boot.T
+            else:
+                sim = (S_ref_c @ S_boot_c.T) / denom
+
+            _, col_ind = linear_sum_assignment(-sim)
+            S_aligned = S_boot[col_ind, :]
+
+            # Project aligned S_boot onto original unshuffled D via NNLS
+            C_boot = np.zeros((n_spectra, n))
+            for k in range(n_spectra):
+                C_boot[k, :], _ = nnls(S_aligned.T, D[k, :])
+            if use_unimodality:
+                for j in range(n):
+                    C_boot[:, j] = self._unimodality_constraint(C_boot[:, j])
+
+            collected_C.append(C_boot)
+            collected_S.append(S_aligned)
 
         C_stack = np.stack(collected_C)
         S_stack = np.stack(collected_S)
-        C_mean, C_std = np.mean(C_stack, axis=0), np.std(C_stack, axis=0)
-        S_mean, S_std = np.mean(S_stack, axis=0), np.std(S_stack, axis=0)
+
+        C_mean = np.mean(C_stack, axis=0)
+        C_lo, C_hi = np.percentile(C_stack, [2.5, 97.5], axis=0)
+        S_mean = np.mean(S_stack, axis=0)
+        S_lo, S_hi = np.percentile(S_stack, [2.5, 97.5], axis=0)
+
         self.mcr_C, self.mcr_S = C_mean, S_mean
 
         self.fig_e.clear()
@@ -431,20 +652,16 @@ class SpectraEvoPro:
 
         for i in range(n):
             ax1.plot(time_axis, C_mean[:, i], label=f"Component {i + 1}", color=colors[i])
-            ax1.fill_between(
-                time_axis, C_mean[:, i] - 2 * C_std[:, i], C_mean[:, i] + 2 * C_std[:, i],
-                color=colors[i], alpha=0.2
-            )
+            ax1.fill_between(time_axis, C_lo[:, i], C_hi[:, i], color=colors[i], alpha=0.2)
             ax2.plot(self.x_c, S_mean[i, :], label=f"Component {i + 1}", color=colors[i])
-            ax2.fill_between(
-                self.x_c, S_mean[i, :] - 2 * S_std[i, :], S_mean[i, :] + 2 * S_std[i, :],
-                color=colors[i], alpha=0.2
-            )
+            ax2.fill_between(self.x_c, S_lo[i, :], S_hi[i, :], color=colors[i], alpha=0.2)
 
-        ax1.set_title("Concentration Profiles with 95% Confidence Interval")
+        ax1.set_title(
+            f"Concentration Profiles (95% Bootstrap CI | Ref LOF={lof_ref:.2f}%, R²_unc={r2_unc:.2f}%, R²_cen={r2_cen:.2f}%)"
+        )
         ax1.set_xlabel("Spectrum Index")
         ax1.legend()
-        ax2.set_title("Component Spectra with 95% Confidence Interval")
+        ax2.set_title("Component Spectra (95% Bootstrap CI, aligned)")
         ax2.set_xlabel("Wavenumber (cm⁻¹)")
         ax2.invert_xaxis()
         ax2.legend()
@@ -502,19 +719,27 @@ class SpectraEvoPro:
         self.can_e.draw()
 
     def rubberband_baseline(self, y_spectrum):
-        points = np.vstack([np.arange(len(y_spectrum)), y_spectrum]).T
+        """Lower convex hull baseline interpolation on sorted (x, y) pairs."""
+        n = len(y_spectrum)
+        if n < 3:
+            return np.zeros_like(y_spectrum)
+        x = np.arange(n, dtype=float)
+        points = np.column_stack([x, y_spectrum])
         try:
             hull = ConvexHull(points)
-            lower_hull_indices = sorted(
-                [v for v in hull.vertices if np.all(points[v, 1] <= points[hull.neighbors[v], 1])]
-            )
-            if not lower_hull_indices:
-                return np.zeros_like(y_spectrum)
-            lower_hull_points = points[lower_hull_indices]
-            baseline = np.interp(np.arange(len(y_spectrum)), lower_hull_points[:, 0], lower_hull_points[:, 1])
-            return baseline
+            v = hull.vertices  # CCW order in 2D
+            pos_start = int(np.where(v == 0)[0][0])
+            v_rot = np.roll(v, -pos_start)
+            pos_end = int(np.where(v_rot == n - 1)[0][0])
+            lower_idx = np.sort(v_rot[:pos_end + 1])
+
+            chord = np.interp(x, [0.0, float(n - 1)], [y_spectrum[0], y_spectrum[-1]])
+            if np.any(points[lower_idx, 1] > chord[lower_idx] + 1e-9):
+                lower_idx = np.sort(np.concatenate([v_rot[pos_end:], [0]]))
+
+            return np.interp(x, points[lower_idx, 0], points[lower_idx, 1])
         except Exception:
-            return np.zeros_like(y_spectrum)
+            return np.interp(x, [0.0, float(n - 1)], [y_spectrum[0], y_spectrum[-1]])
 
     def _on_span_select(self, xmin, xmax):
         self.range_min.set(f"{min(xmin, xmax):.2f}")
@@ -685,9 +910,17 @@ class SpectraEvoPro:
         ax1.set_title("Scree Plot")
         ax1.set_ylabel("Eigenvalue")
         ax1.set_xlabel("Factor number")
+
         r, c = self.y_data.shape
-        ind = [(np.sqrt(np.sum((s ** 2)[k:]) / (r * (c - k)))) / (c - k) ** 2 for k in range(1, min(r, c, 15))]
-        ax2.plot(range(1, len(ind) + 1), ind, 'bs-')
+        sm = min(r, c)
+        lg = max(r, c)
+        max_k = min(sm, 15)
+        k_vals = list(range(1, max_k))
+        ind = [
+            (np.sqrt(np.sum((s ** 2)[k:]) / (lg * (sm - k)))) / ((sm - k) ** 2)
+            for k in k_vals
+        ]
+        ax2.plot(k_vals, ind, 'bs-')
         ax2.set_title("Malinowski IND Function")
         ax2.set_ylabel("IND Value")
         ax2.set_xlabel("Number of factors")
