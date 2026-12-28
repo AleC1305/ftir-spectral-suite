@@ -1,6 +1,6 @@
 # Spectral Core & SpectraEvo Pro — FTIR Analysis Suite
 
-An integrated Python desktop suite for Fourier-Transform Infrared (FTIR) spectroscopy data preprocessing, quantitative molar calculations, band identification, and multivariate evolutionary chemometric analysis.
+An integrated Python desktop suite for Fourier-Transform Infrared (FTIR) spectroscopy data preprocessing, quantitative molar calculations, band identification, multivariate evolutionary chemometric analysis, and publication-grade figure generation.
 
 **Author:** Aleksander Cyckowski ([ORCID: 0009-0003-3473-3181](https://orcid.org/0009-0003-3473-3181))
 
@@ -24,6 +24,11 @@ An integrated Python desktop suite for Fourier-Transform Infrared (FTIR) spectro
 - **2D Correlation Spectroscopy (2D-COS):** Spectral evolution heatmaps, synchronous, and asynchronous 2D correlation maps.
 - **File Support:** CSV, TXT, DPT (auto-detecting `;`, `,`, tab, and space delimiters), and Bruker OPUS binary files (`.0`, `.1`, etc. via `brukeropus`).
 
+### 3. Publication Figure Generator (`SpectraPub Studio`)
+- **Journal Presets:** Preconfigured dimensions, fonts, panel labels, DPI, and export formats for **ACS**, **Elsevier**, **RSC**, **Nature Portfolio / Springer**, **Wiley**, and **AIP / APS** (`PDF`, `TIFF` with LZW compression, `EPS`, `PNG`, `SVG`).
+- **Evolutionary & Ad-Hoc Workflows:** Independent or combined $H_2O$ / $D_2O$ drying figures, MCR-ALS and PCA trajectories, SI diagnostics (Scree/IND, WFA/EFA, 2nd derivatives), editable wavenumber windows, and an Ad-Hoc single-window analyzer.
+- **Classic Static Spectra:** Stacked or overlay comparison of static spectra (e.g., Ge-ATR, transmission) with optional scaled DFT stick spectra and custom band/vibration annotations.
+
 ## Installation
 
 1. Clone the repository:
@@ -45,7 +50,7 @@ pip install -r requirements.txt
 
 ## Usage
 
-Run the application from the repository root:
+Run the unified launcher from the repository root:
 
 ~~~bash
 python main.py
