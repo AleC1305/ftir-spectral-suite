@@ -16,11 +16,11 @@ An integrated Python desktop suite for Fourier-Transform Infrared (FTIR) spectro
 - **Spectrum Viewer (VIEW):** Quick multi-file inspection with interactive rectangle zoom.
 
 ### 2. Evolutionary & Multivariate Analysis (`SpectraEvo Pro`)
-- **Batch Preprocessing:** ALS baseline, Rubberband (convex hull) baseline, Savitzky–Golay smoothing, 1st/2nd derivatives, SNV, Min-Max scaling, and Area normalization.
-- **Rank Estimation:** PCA Scree plot, Malinowski IND function, and Window Factor Analysis (WFA).
+- **Batch Preprocessing:** ALS baseline, Rubberband (lower convex hull interpolation) baseline, Savitzky–Golay smoothing, 1st/2nd derivatives, SNV, Min-Max scaling, and Area normalization.
+- **Rank Estimation:** PCA Scree plot, dimension-symmetric Malinowski IND function ($\min(r, c)$ / $\max(r, c)$), and Window Factor Analysis (WFA).
 - **Evolving Factor Analysis (EFA):** Forward and backward Singular Value Decomposition (SVD) tracking.
 - **PCA & Clustering:** Principal Component Analysis (Scores & Loadings) with K-Means clustering.
-- **MCR-ALS:** Multivariate Curve Resolution–Alternating Least Squares with non-negativity (NNLS), PAVA unimodality constraints, Bootstrap confidence interval validation, and CSV export.
+- **MCR-ALS:** Multivariate Curve Resolution–Alternating Least Squares featuring deterministic **SIMPLISMA** initialization (noise offset $\alpha = 0.05 \cdot \max(\bar{D})$), strict **NNLS** non-negativity on both $C$ and $S$, per-iteration $L_2$ normalization of pure spectra $S$, relative MSE convergence ($\Delta\mathrm{MSE}/\mathrm{MSE} < \mathrm{tol}$) with best-iteration tracking, center-of-mass component ordering, optional PAVA unimodality (disabled by default for sharp phase transitions), variance explained metrics ($R^2_{\mathrm{unc}} = 100 \times (1 - (\mathrm{LOF}/100)^2)$ and $R^2_{\mathrm{cen}}$), Hungarian-aligned (`linear_sum_assignment`) Bootstrap 95% confidence intervals projected onto the unshuffled matrix $D$, and CSV export.
 - **2D Correlation Spectroscopy (2D-COS):** Spectral evolution heatmaps, synchronous, and asynchronous 2D correlation maps.
 - **File Support:** CSV, TXT, DPT (auto-detecting `;`, `,`, tab, and space delimiters), and Bruker OPUS binary files (`.0`, `.1`, etc. via `brukeropus`).
 
@@ -29,7 +29,7 @@ An integrated Python desktop suite for Fourier-Transform Infrared (FTIR) spectro
 1. Clone the repository:
 
 ~~~bash
-git clone https://github.com/YOUR-USERNAME/ftir-spectral-suite.git
+git clone https://github.com/AleC1305/ftir-spectral-suite.git
 cd ftir-spectral-suite
 ~~~
 
@@ -45,7 +45,7 @@ pip install -r requirements.txt
 
 ## Usage
 
-Run the unified launcher from the repository root:
+Run the application from the repository root:
 
 ~~~bash
 python main.py
